@@ -15,6 +15,20 @@ const THUMB_TIP = 4;
 const INDEX_TIP = 8;
 const MIDDLE_MCP = 9;
 
+// Finger [tip, pip] pairs used for the extended/curled heuristic
+const FINGERS: [number, number][] = [
+  [8, 6], // index
+  [12, 10], // middle
+  [16, 14], // ring
+  [20, 18], // pinky
+];
+// A finger counts as "extended" once tip-to-wrist exceeds pip-to-wrist by this ratio
+const EXTEND_RATIO = 1.15;
+// A finger counts as "curled" once tip-to-wrist is under pip-to-wrist by this ratio
+const CURL_RATIO = 0.9;
+// Minimum time a hand must hold a pose before it can fire again
+const POSE_COOLDOWN = 1.0;
+
 // Pinch hysteresis: thumb–index distance relative to hand size
 const PINCH_ON = 0.32;
 const PINCH_OFF = 0.45;
@@ -25,6 +39,7 @@ const ROTATE_SPEED = 5.0;
 const SMOOTHING = 0.4;
 
 export type GestureMode = "idle" | "spin" | "zoom";
+export type GestureEvent = "reset" | "pulse";
 
 export interface TrackerStatus {
   hands: number;
@@ -37,6 +52,8 @@ export interface HandTrackerCallbacks {
   /** Called when both hands pinch and spread/close: multiply camera distance by factor. */
   onZoom(factor: number): void;
   onStatus(status: TrackerStatus): void;
+  /** Called once when an open-palm ("reset") or fist ("pulse") pose is held. */
+  onGesture?(event: GestureEvent): void;
 }
 
 interface Point {
@@ -47,6 +64,7 @@ interface Point {
 interface HandState {
   pinching: boolean;
   grab: Point; // smoothed pinch midpoint, mirrored
+  posed: boolean; // currently holding an open-palm or fist pose (edge-trigger guard)
 }
 
 export class HandTracker {
@@ -65,6 +83,7 @@ export class HandTracker {
   private prevSpinGrab: Point | null = null;
   private prevZoomDist: number | null = null;
   private lastStatus: TrackerStatus = { hands: 0, mode: "idle" };
+  private lastPoseFireTime = -Infinity;
 
   constructor(
     video: HTMLVideoElement,
@@ -119,6 +138,7 @@ export class HandTracker {
     this.prevMode = "idle";
     this.prevSpinGrab = null;
     this.prevZoomDist = null;
+    this.lastPoseFireTime = -Infinity;
     const ctx = this.overlay.getContext("2d");
     ctx?.clearRect(0, 0, this.overlay.width, this.overlay.height);
     this.emitStatus({ hands: 0, mode: "idle" });
@@ -160,7 +180,7 @@ export class HandTracker {
 
       let state = this.handStates.get(label);
       if (!state) {
-        state = { pinching: false, grab: raw };
+        state = { pinching: false, grab: raw, posed: false };
         this.handStates.set(label, state);
       }
 
@@ -174,6 +194,23 @@ export class HandTracker {
       };
 
       if (state.pinching) pinchedGrabs.push(state.grab);
+
+      // Open-palm ("reset") and fist ("pulse") pose detection, edge-triggered
+      // with a shared cooldown so a held pose fires once, not every frame.
+      const extended = countExtendedFingers(lm);
+      const curled = countCurledFingers(lm);
+      const isOpenPalm = extended === FINGERS.length && !state.pinching;
+      const isFist = curled === FINGERS.length;
+      const posedNow = isOpenPalm || isFist;
+
+      if (posedNow && !state.posed) {
+        const now = performance.now() / 1000;
+        if (now - this.lastPoseFireTime > POSE_COOLDOWN) {
+          this.lastPoseFireTime = now;
+          this.callbacks.onGesture?.(isOpenPalm ? "reset" : "pulse");
+        }
+      }
+      state.posed = posedNow;
     });
 
     // Drop state for hands that left the frame
@@ -268,4 +305,20 @@ export class HandTracker {
 
 function dist2d(a: NormalizedLandmark, b: NormalizedLandmark): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function countExtendedFingers(lm: NormalizedLandmark[]): number {
+  let count = 0;
+  for (const [tip, pip] of FINGERS) {
+    if (dist2d(lm[WRIST], lm[tip]) > dist2d(lm[WRIST], lm[pip]) * EXTEND_RATIO) count++;
+  }
+  return count;
+}
+
+function countCurledFingers(lm: NormalizedLandmark[]): number {
+  let count = 0;
+  for (const [tip, pip] of FINGERS) {
+    if (dist2d(lm[WRIST], lm[tip]) < dist2d(lm[WRIST], lm[pip]) * CURL_RATIO) count++;
+  }
+  return count;
 }

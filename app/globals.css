@@ -172,6 +172,29 @@ body {
   background: linear-gradient(to right, rgba(255, 170, 48, 0.8), transparent);
 }
 
+.hud-quality {
+  margin-left: 10px;
+  font-size: 10px;
+  opacity: 0.6;
+  letter-spacing: 0.2em;
+}
+
+.audio-meter {
+  width: 208px;
+  height: 4px;
+  border: 1px solid rgba(255, 170, 48, 0.35);
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(20, 10, 0, 0.5);
+}
+
+.audio-meter-fill {
+  height: 100%;
+  background: linear-gradient(to right, #884400, #ffaa30, #ffcc66);
+  box-shadow: 0 0 8px rgba(255, 170, 48, 0.6);
+  transition: width 0.08s linear;
+}
+
 .hud-error {
   font-size: 11px;
   letter-spacing: 0.15em;
